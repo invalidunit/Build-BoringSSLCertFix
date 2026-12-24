@@ -1,0 +1,110 @@
+name: Build BoringSSLCertFix
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout (own repo)
+        uses: actions/checkout@v6
+
+      - name: Clone BoringSSLCertFix
+        run: |
+          git clone --depth 1 https://github.com/iCrazeiOS/BoringSSLCertFix.git src
+          cd src
+          echo "SOURCE_COMMIT=$(git rev-parse --short HEAD)" >> $GITHUB_ENV
+          # 从 control 读取版本号
+          VERSION=$(grep -E '^Version:' control | awk '{print $2}')
+          echo "PACKAGE_VERSION=$VERSION" >> $GITHUB_ENV
+          echo "Package version: $VERSION"
+
+      - name: Install Procursus (ldid)
+        uses: dhinakg/procursus-action@main
+        with:
+          packages: ldid
+
+      - name: Install GNU Make
+        run: |
+          brew install make
+          echo "PATH=$(brew --prefix make)/libexec/gnubin:$PATH" >> $GITHUB_ENV
+
+      - name: Install Theos
+        run: |
+          git clone --recursive --depth 1 https://github.com/roothide/theos.git "$HOME/theos"
+          echo "THEOS=$HOME/theos" >> $GITHUB_ENV
+          echo "$HOME/theos/bin" >> $GITHUB_PATH
+
+      - name: Setup Toolchain Symlinks
+        run: |
+          XCODE_TOOLCHAIN="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain"
+          mkdir -p "$THEOS/toolchain"
+          ln -sfn "$XCODE_TOOLCHAIN" "$THEOS/toolchain/Xcode11.xctoolchain"
+          ln -sfn "$XCODE_TOOLCHAIN" "$THEOS/toolchain/Xcode16.xctoolchain"
+
+      - name: Build iphoneos-arm
+        working-directory: src
+        run: |
+          export THEOS=$HOME/theos
+          make clean || true
+          make package FINALPACKAGE=1
+          mkdir -p ../release
+          cp packages/*.deb ../release/
+
+      - name: Build iphoneos-arm64
+        working-directory: src
+        run: |
+          export THEOS=$HOME/theos
+          make clean || true
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          cp packages/*.deb ../release/
+
+      - name: Build iphoneos-arm64e
+        working-directory: src
+        run: |
+          export THEOS=$HOME/theos
+          make clean || true
+          cp control control.bak
+          sed -i '' 's/Architecture: iphoneos-arm/Architecture: iphoneos-arm64e/' control
+          make package FINALPACKAGE=1 ARCHS=arm64e
+          cp packages/*.deb ../release/
+          mv control.bak control
+
+      - name: List packages
+        run: |
+          ls -lh release/
+          echo "Building version: ${{ env.PACKAGE_VERSION }}"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: BoringSSLCertFix-${{ env.PACKAGE_VERSION }}
+          path: release/*.deb
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.PACKAGE_VERSION }}
+          name: BoringSSLCertFix v${{ env.PACKAGE_VERSION }}
+          body: |
+            Built from [iCrazeiOS/BoringSSLCertFix](https://github.com/iCrazeiOS/BoringSSLCertFix)  
+            Source commit: `${{ env.SOURCE_COMMIT }}`
+
+            Packages:
+            - iphoneos-arm
+            - iphoneos-arm64
+            - iphoneos-arm64e
+          files: release/*.deb
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
