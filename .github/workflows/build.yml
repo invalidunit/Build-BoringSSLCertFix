@@ -12,11 +12,7 @@ permissions:
 jobs:
   build:
     runs-on: macos-latest
-
     steps:
-      - name: Checkout (own repo)
-        uses: actions/checkout@v6
-
       - name: Clone BoringSSLCertFix
         run: |
           git clone --depth 1 https://github.com/iCrazeiOS/BoringSSLCertFix.git src
